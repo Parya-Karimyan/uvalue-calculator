@@ -1,176 +1,117 @@
 """
 Composite Wall U-value Calculator
 ---------------------------------
-A command-line tool to compute the total thermal resistance (R-value)
-and U-value of a multi-layer wall. The user enters each layer's name,
-thickness, and thermal conductivity. Surface resistances can be
-customised or left at standard values (R_si=0.13, R_se=0.04).
+A command-line tool that calculates the thermal transmittance (U-value)
+of a multi-layer wall. The user enters each layer's material, thickness,
+and thermal conductivity.
 
 Usage:
     python uvalue_calculator.py
 """
 
-from typing import List, Dict, Tuple
+# ----------------------------------------------------------------------
+# Default surface resistances (m²K/W)
+# ----------------------------------------------------------------------
+R_SI = 0.13    # inside surface resistance
+R_SE = 0.04    # outside surface resistance
 
-# Standard surface resistances (m²K/W) according to ISO 6946
-DEFAULT_R_SI = 0.13
-DEFAULT_R_SE = 0.04
 
-
-def get_layers() -> List[Dict]:
-    """
-    Ask the user to define the wall layers interactively.
-
-    Returns
-    -------
-    list of dict
-        Each dict has keys 'name', 'thickness', 'conductivity'.
-    """
+def get_positive_number(prompt, allow_zero=False):
+    """Keep asking until the user enters a valid positive number."""
     while True:
         try:
-            n = int(input("Enter the number of layers: "))
+            value = float(input(prompt))
+            if value < 0:
+                print("  Value cannot be negative.")
+                continue
+            if not allow_zero and value == 0:
+                print("  Value must be positive (not zero).")
+                continue
+            return value
+        except ValueError:
+            print("  Invalid number. Try again.")
+
+
+def get_layers():
+    """Ask the user for each layer of the wall and return a list of dictionaries."""
+    while True:
+        try:
+            n = int(input("Number of layers in the wall: "))
             if n < 1:
-                print("Number of layers must be at least 1.")
+                print("  Please enter at least 1.")
                 continue
             break
         except ValueError:
-            print("Please enter a valid integer.")
+            print("  Invalid number. Try again.")
 
     layers = []
     for i in range(n):
         print(f"\n--- Layer {i+1} ---")
-        name = input("Name: ").strip()
+
+        name = input("  Name: ").strip()
         while name == "":
-            print("Name cannot be empty.")
-            name = input("Name: ").strip()
+            print("  Name cannot be empty.")
+            name = input("  Name: ").strip()
 
-        # Get thickness (must be positive)
-        while True:
-            try:
-                thickness = float(input("Thickness (m): "))
-                if thickness <= 0:
-                    print("Thickness must be positive.")
-                    continue
-                break
-            except ValueError:
-                print("Invalid number. Try again.")
-
-        # Get conductivity (must be positive)
-        while True:
-            try:
-                conductivity = float(input("Conductivity (W/m.K): "))
-                if conductivity <= 0:
-                    print("Conductivity must be positive.")
-                    continue
-                break
-            except ValueError:
-                print("Invalid number. Try again.")
+        thick_mm = get_positive_number("  Thickness (mm): ", allow_zero=False)
+        conductivity = get_positive_number("  Thermal conductivity (W/m·K): ", allow_zero=False)
 
         layers.append({
             "name": name,
-            "thickness": thickness,
+            "thickness_m": thick_mm / 1000.0,   # convert mm → m
             "conductivity": conductivity
         })
-
     return layers
 
 
-def get_surface_resistances() -> Tuple[float, float]:
-    """
-    Obtain inside and outside surface resistances from the user.
-
-    Returns
-    -------
-    tuple (R_si, R_se)
-    """
-    print("\nSurface resistances:")
-    use_default = input(
-        f"Use default values (R_si={DEFAULT_R_SI}, R_se={DEFAULT_R_SE})? [Y/n]: "
-    ).strip().lower()
-
+def get_surface_resistances():
+    """Return the inside and outside surface resistances."""
+    use_default = input("Use standard values (R_si=0.13, R_se=0.04)? [Y/n]: ").strip().lower()
     if use_default in ("", "y", "yes"):
-        return DEFAULT_R_SI, DEFAULT_R_SE
+        return R_SI, R_SE
 
-    # Custom values
-    while True:
-        try:
-            R_si = float(input(f"R_si (m²K/W) [default={DEFAULT_R_SI}]: ") or DEFAULT_R_SI)
-            R_se = float(input(f"R_se (m²K/W) [default={DEFAULT_R_SE}]: ") or DEFAULT_R_SE)
-            if R_si < 0 or R_se < 0:
-                print("Resistances cannot be negative.")
-                continue
-            break
-        except ValueError:
-            print("Invalid number. Try again.")
-
-    return R_si, R_se
+    r_si = get_positive_number(f"  R_si (inside) [default={R_SI}]: ", allow_zero=True)
+    r_se = get_positive_number(f"  R_se (outside) [default={R_SE}]: ", allow_zero=True)
+    return r_si, r_se
 
 
-def compute_results(layers: List[Dict], R_si: float, R_se: float) -> Tuple[float, float, List[float]]:
-    """
-    Calculate the total R-value and U-value of the wall.
+def print_results(layers, r_si, r_se):
+    """Calculate U-value and print a nicely formatted table."""
+    sum_r_layers = 0.0
 
-    Parameters
-    ----------
-    layers : list of dict
-    R_si : float
-        Inside surface resistance.
-    R_se : float
-        Outside surface resistance.
-
-    Returns
-    -------
-    tuple (R_total, U_value, layer_resistances)
-    """
-    layer_resistances = []
-    sum_R = 0.0
-    for layer in layers:
-        R = layer["thickness"] / layer["conductivity"]
-        layer_resistances.append(R)
-        sum_R += R
-
-    R_total = R_si + sum_R + R_se
-    U_value = 1 / R_total if R_total != 0 else float("inf")
-    return R_total, U_value, layer_resistances
-
-
-def print_results(layers: List[Dict], R_si: float, R_se: float,
-                  R_total: float, U_value: float, layer_resistances: List[float]) -> None:
-    """Print a formatted summary of the calculation."""
     print("\n" + "=" * 50)
-    print("RESULTS".center(50))
+    print("  RESULTS")
     print("=" * 50)
-    print(f"{'Layer':<15} {'Thickness (m)':<15} {'Cond. (W/m.K)':<15} {'R (m²K/W)':<15}")
+    print(f"{'Layer':<20} {'Thick (mm)':<12} {'λ (W/mK)':<12} {'R (m²K/W)':<12}")
     print("-" * 50)
-    for layer, R in zip(layers, layer_resistances):
-        print(f"{layer['name']:<15} {layer['thickness']:<15.3f} {layer['conductivity']:<15.3f} {R:<15.3f}")
+
+    for layer in layers:
+        r = layer["thickness_m"] / layer["conductivity"]
+        sum_r_layers += r
+        print(f"{layer['name']:<20} {layer['thickness_m']*1000:<12.1f} "
+              f"{layer['conductivity']:<12.3f} {r:<12.3f}")
+
     print("-" * 50)
-    print(f"{'Sum of layers':<15} {'':<15} {'':<15} {sum(layer_resistances):<15.3f}")
-    print(f"{'R_si (inside)':<15} {'':<15} {'':<15} {R_si:<15.3f}")
-    print(f"{'R_se (outside)':<15} {'':<15} {'':<15} {R_se:<15.3f}")
-    print("=" * 50)
-    print(f"Total R-value = {R_total:.3f} m²K/W")
-    print(f"U-value       = {U_value:.3f} W/m²K")
-    print("=" * 50)
+    print(f"{'Sum of layers':<20} {'':<12} {'':<12} {sum_r_layers:<12.3f}")
+    print(f"{'R_si (inside)':<20} {'':<12} {'':<12} {r_si:<12.3f}")
+    print(f"{'R_se (outside)':<20} {'':<12} {'':<12} {r_se:<12.3f}")
 
+    r_total = r_si + sum_r_layers + r_se
+    u_value = 1.0 / r_total
 
-def main():
-    """Main program loop."""
     print("=" * 50)
-    print(" COMPOSITE WALL U-VALUE CALCULATOR ".center(50, "="))
+    print(f"Total R-value = {r_total:.3f} m²K/W")
+    print(f"U-value       = {u_value:.3f} W/m²K")
     print("=" * 50)
 
-    while True:
-        layers = get_layers()
-        R_si, R_se = get_surface_resistances()
-        R_total, U_value, layer_resistances = compute_results(layers, R_si, R_se)
-        print_results(layers, R_si, R_se, R_total, U_value, layer_resistances)
 
-        again = input("\nCalculate another wall? [y/N]: ").strip().lower()
-        if again not in ("y", "yes"):
-            print("Goodbye!")
-            break
+# ----------------------------------------------------------------------
+# Main program
+# ----------------------------------------------------------------------
+print("=" * 50)
+print("  COMPOSITE WALL U-VALUE CALCULATOR")
+print("=" * 50)
 
-
-if __name__ == "__main__":
-    main()
+layers = get_layers()
+r_si, r_se = get_surface_resistances()
+print_results(layers, r_si, r_se)
